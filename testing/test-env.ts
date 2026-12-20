@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { chromium, type Browser } from '@playwright/test';
+import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -90,6 +90,38 @@ async function launchAndConnect(port: number, launchScript: string): Promise<Bro
     `Launched ${launchScript} but CDP on port ${port} never came up: ${msg}\n` +
     `If this is a fresh profile, you may need to log in to Google interactively first.`
   );
+}
+
+/**
+ * Body of the worker-scoped `_sharedContext` fixtures: connect to the test
+ * browser, run `fn` with its default context, then disconnect.
+ *
+ * Playwright makes a `/tmp/playwright-artifacts-*` dir (traces) for each
+ * `connectOverCDP` and deletes it when the connection closes, so a worker
+ * that exits while still connected leaks the dir. For a CDP connection,
+ * `browser.close()` only disconnects. The browser and its tabs stay open.
+ *
+ * Call this from a worker fixture, not from a test or hook. The runner
+ * records a trace chunk for each of those, and closing the connection before
+ * the chunk stops leaks a `/tmp/playwright-tracing-*` dir. Setup that can
+ * fail belongs in a dependent fixture, not in `fn`: an error thrown by `fn`
+ * during setup closes the connection while the test's chunk is still open.
+ */
+export async function withTestBrowserContext(
+  fn: (context: BrowserContext) => Promise<void>
+): Promise<void> {
+  const browser = await connectOverCDPWithGuidance(
+    CDP_PORT_EXTENSION,
+    'open-browser-with-extension.sh',
+    { launchIfMissing: true }
+  );
+  try {
+    const ctx = browser.contexts()[0];
+    if (!ctx) throw new Error('No browser context found — is the browser open?');
+    await fn(ctx);
+  } finally {
+    await browser.close().catch(() => {});
+  }
 }
 
 let _config: TestConfig | null = null;

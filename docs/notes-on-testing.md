@@ -265,6 +265,23 @@ browser (port 9222). The test workflow:
 2. Log in to Google (once — sessions persist across runs)
 3. Run `pnpm test` (connects to the running browser)
 
+### Disconnecting at worker teardown
+
+Both `_sharedContext` fixtures use `withTestBrowserContext` from
+`testing/test-env.ts`, which calls `browser.close()` at worker teardown.
+This only drops the CDP connection; the browser and its tabs stay open.
+
+- Playwright creates a `/tmp/playwright-artifacts-*` dir (traces) for each
+  `connectOverCDP` and deletes it when the connection closes. A worker that
+  exits while still connected leaks the dir.
+- Playwright starts a new worker after each failed test, so a run with many
+  failures would leak many dirs.
+- Don't disconnect in a test or `afterAll`. The runner records a trace chunk
+  for each hook, and closing the connection before the chunk stops leaks a
+  `/tmp/playwright-tracing-*` dir.
+- Put setup that can fail, such as `configureExtension`, in `_sharedPage`. A
+  setup error in `_sharedContext` disconnects mid-chunk and leaks the same dir.
+
 ### Auto-launch on missing CDP
 
 `connectOverCDPWithGuidance(port, script, { launchIfMissing: true })`

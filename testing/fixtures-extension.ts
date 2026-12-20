@@ -13,7 +13,7 @@
  */
 
 import { test as base, type BrowserContext, type Page, type Worker } from '@playwright/test';
-import { CDP_PORT_EXTENSION, connectOverCDPWithGuidance, getTestConfig } from './test-env';
+import { getTestConfig, withTestBrowserContext } from './test-env';
 import { configureExtension } from './chrome-extensions';
 import {
   findReusableTab,
@@ -55,15 +55,7 @@ type WorkerFixtures = {
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   _sharedContext: [
     async ({}, use) => {
-      const browser = await connectOverCDPWithGuidance(
-        CDP_PORT_EXTENSION,
-        'open-browser-with-extension.sh',
-        { launchIfMissing: true }
-      );
-      const ctx = browser.contexts()[0];
-      if (!ctx) throw new Error('No browser context found — is the browser open?');
-      await use(ctx);
-      // Don't close — it's the user's interactive browser session.
+      await withTestBrowserContext(use);
     },
     { scope: 'worker' },
   ],

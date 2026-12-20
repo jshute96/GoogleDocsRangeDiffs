@@ -37,12 +37,13 @@ PORTS_CSV="${PORTS_CSV// /,}"
 
 cd "$PROJECT_DIR"
 PORTS="$PORTS_CSV" node --input-type=module -e '
-import { chromium } from "playwright";
+import { chromium } from "@playwright/test";
 
 const ports = process.env.PORTS.split(",").map(Number);
 for (const port of ports) {
+  let browser;
   try {
-    const browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
     const ctx = browser.contexts()[0];
     const page = await ctx.newPage();
     const html =
@@ -52,9 +53,10 @@ for (const port of ports) {
     console.log("Labeled port " + port);
   } catch (e) {
     console.error("Failed for port " + port + ": " + e.message);
+  } finally {
+    // Only drops the CDP connection; the browser and its tabs stay open.
+    await browser?.close().catch(() => {});
   }
 }
-// Exit explicitly; do not call browser.close() (see
-// docs/notes-on-ui-debugging.md on leaving the users session alone).
 process.exit(0);
 '

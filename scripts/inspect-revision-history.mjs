@@ -37,43 +37,46 @@ async function inspectBrowser(name, port) {
     return;
   }
 
-  const contexts = browser.contexts();
-  if (contexts.length === 0) {
-    console.log(`[${name}] No browser contexts found`);
+  try {
+    const contexts = browser.contexts();
+    if (contexts.length === 0) {
+      console.log(`[${name}] No browser contexts found`);
+      return;
+    }
+
+    const ctx = contexts[0];
+    const page = await ctx.newPage();
+
+    console.log(`[${name}] Navigating to test doc...`);
+    await page.goto(TEST_DOC, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(3000);
+
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-doc.png`), fullPage: false });
+    console.log(`[${name}] Doc screenshot saved`);
+
+    // Open version history via keyboard shortcut
+    console.log(`[${name}] Opening version history...`);
+    await page.keyboard.press('Control+Alt+Shift+KeyH');
+    await page.waitForTimeout(5000);
+
+    await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-version-history.png`), fullPage: false });
+    console.log(`[${name}] Version history screenshot saved`);
+
+    // Dump extension-injected elements
+    const drElements = await page.evaluate(() => {
+      const els = document.querySelectorAll('[id^="dr-"], [class*="dr-"]');
+      return Array.from(els).map(el =>
+        `  ${el.tagName}#${el.id} .${el.className} — "${el.textContent?.slice(0, 80)}"`
+      );
+    });
+    console.log(`[${name}] Extension elements in DOM:`);
+    console.log(drElements.length ? drElements.join('\n') : '  (none found)');
+
+    await page.close();
+  } finally {
+    // Only drops the CDP connection; the browser and its other tabs stay open.
     await browser.close();
-    return;
   }
-
-  const ctx = contexts[0];
-  const page = await ctx.newPage();
-
-  console.log(`[${name}] Navigating to test doc...`);
-  await page.goto(TEST_DOC, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(3000);
-
-  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-doc.png`), fullPage: false });
-  console.log(`[${name}] Doc screenshot saved`);
-
-  // Open version history via keyboard shortcut
-  console.log(`[${name}] Opening version history...`);
-  await page.keyboard.press('Control+Alt+Shift+KeyH');
-  await page.waitForTimeout(5000);
-
-  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, `${name}-version-history.png`), fullPage: false });
-  console.log(`[${name}] Version history screenshot saved`);
-
-  // Dump extension-injected elements
-  const drElements = await page.evaluate(() => {
-    const els = document.querySelectorAll('[id^="dr-"], [class*="dr-"]');
-    return Array.from(els).map(el =>
-      `  ${el.tagName}#${el.id} .${el.className} — "${el.textContent?.slice(0, 80)}"`
-    );
-  });
-  console.log(`[${name}] Extension elements in DOM:`);
-  console.log(drElements.length ? drElements.join('\n') : '  (none found)');
-
-  await page.close();
-  // Don't close the browser — it's the user's interactive session
 }
 
 console.log('=== Inspecting revision history ===\n');

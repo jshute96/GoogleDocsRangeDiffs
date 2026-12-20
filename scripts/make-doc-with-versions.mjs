@@ -38,7 +38,7 @@
 // (see scripts/open-browser-with-extension.sh and
 // scripts/display-browser-ports.sh to find ports).
 
-import { chromium } from "playwright";
+import { chromium } from "@playwright/test";
 import { parseArgs } from "node:util";
 
 const USAGE = `Usage: scripts/make-doc-with-versions.mjs --ports P[,P...]
@@ -91,13 +91,25 @@ if (existingDocUrl && !/\/document\/d\//.test(existingDocUrl)) {
   process.exit(1);
 }
 
-function fail(msg, err) {
+const browsers = [];
+
+// Only drops the CDP connections; the browsers and their tabs stay open.
+// Exiting while connected leaks Playwright's /tmp/playwright-artifacts-* dirs.
+async function disconnectAll() {
+  await Promise.all(browsers.map(b => b.close().catch(() => {})));
+}
+
+// Never returns. Callers must `await` it, or they keep running while the
+// browsers disconnect.
+async function fail(msg, err) {
   console.error("ERROR: " + msg + (err ? ` (${err.message})` : ""));
+  await disconnectAll();
   process.exit(1);
 }
 
 async function connect(port) {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  browsers.push(browser);
   return browser.contexts()[0];
 }
 
@@ -210,7 +222,7 @@ for (const port of ports) {
   try {
     ctxs.push(await connect(port));
   } catch (e) {
-    fail(`Could not connect to browser on port ${port}`, e);
+    await fail(`Could not connect to browser on port ${port}`, e);
   }
 }
 
@@ -224,13 +236,13 @@ if (existingDocUrl) {
   try {
     const result = await openOrNeedsAccess(firstPage, existingDocUrl);
     if (result.state !== "open") {
-      fail(`First browser on port ${ports[0]} does not have access to ${existingDocUrl}` +
+      await fail(`First browser on port ${ports[0]} does not have access to ${existingDocUrl}` +
            (result.email ? ` (signed in as ${result.email})` : ""));
     }
     await waitForEditor(firstPage);
     docUrl = firstPage.url();
   } catch (e) {
-    fail(`Failed to open existing doc on port ${ports[0]} (landed at ${firstPage.url()})`, e);
+    await fail(`Failed to open existing doc on port ${ports[0]} (landed at ${firstPage.url()})`, e);
   }
 } else {
   try {
@@ -243,13 +255,13 @@ if (existingDocUrl) {
     await setDocTitle(firstPage, name);
     docUrl = firstPage.url();
   } catch (e) {
-    fail(`Failed to create new doc on port ${ports[0]} (landed at ${firstPage.url()})`, e);
+    await fail(`Failed to create new doc on port ${ports[0]} (landed at ${firstPage.url()})`, e);
   }
 
   try {
     await replaceContent(firstPage, `counter ${counter}`);
   } catch (e) {
-    fail(`Failed to write initial content on port ${ports[0]}`, e);
+    await fail(`Failed to write initial content on port ${ports[0]}`, e);
   }
 }
 
@@ -270,12 +282,12 @@ for (let i = 1; i < ctxs.length; i++) {
       pages.push(p);
     } else {
       if (!result.email) {
-        fail(`Browser on port ${port} needs access but no email was found on the page (landed at ${p.url()})`);
+        await fail(`Browser on port ${port} needs access but no email was found on the page (landed at ${p.url()})`);
       }
       pendingAccess.push({ port, page: p, email: result.email });
     }
   } catch (e) {
-    fail(`Failed to open doc on port ${port} (landed at ${p.url()})`, e);
+    await fail(`Failed to open doc on port ${port} (landed at ${p.url()})`, e);
   }
 }
 
@@ -292,7 +304,7 @@ if (allShareEmails.length > 0) {
   try {
     await shareWith(firstPage, allShareEmails);
   } catch (e) {
-    fail(`Failed to share doc with ${allShareEmails.join(", ")}`, e);
+    await fail(`Failed to share doc with ${allShareEmails.join(", ")}`, e);
   }
 
   if (pendingAccess.length > 0) {
@@ -308,7 +320,7 @@ if (allShareEmails.length > 0) {
         await waitForEditor(page);
         pages.push(page);
       } catch (e) {
-        fail(`Doc still not accessible on port ${port} after sharing (landed at ${page.url()})`, e);
+        await fail(`Doc still not accessible on port ${port} after sharing (landed at ${page.url()})`, e);
       }
     }
   }
@@ -317,12 +329,17 @@ if (allShareEmails.length > 0) {
 // 7. Edit loop.
 console.log("Adding versions");
 
-for (let i = 0; i < count; i++) {
-  const idx = Math.floor(Math.random() * pages.length);
-  counter++;
-  await replaceContent(pages[idx], `counter ${counter}`);
-  await new Promise(r => setTimeout(r, delay * 1000));
+try {
+  for (let i = 0; i < count; i++) {
+    const idx = Math.floor(Math.random() * pages.length);
+    counter++;
+    await replaceContent(pages[idx], `counter ${counter}`);
+    await new Promise(r => setTimeout(r, delay * 1000));
+  }
+} catch (e) {
+  await fail("Failed while adding versions", e);
 }
 
 console.log(`Added ${count} versions`);
+await disconnectAll();
 process.exit(0);

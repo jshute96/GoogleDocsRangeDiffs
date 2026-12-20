@@ -47,7 +47,7 @@ One-line descriptions of every source file, grouped by directory.
 
 | File | Description |
 |------|-------------|
-| `test-env.ts` | Shared test env: paths, CDP port constant, test config loader, CDP connect-or-launch helper |
+| `test-env.ts` | Shared test env: paths, CDP port constant, test config loader, CDP connect-or-launch and disconnect helpers |
 | `test_config.template.json` | Template for `test_config.json` — copy to set up `test_doc` for the test suite |
 | `playwright.config.ts` | Unified Playwright config — `extension` / `no-extension` projects split by filename, sequential |
 | `chrome-extensions.ts` | Drives chrome://extensions: `configureExtension(ctx, { enabled, reload })` for both fixtures |

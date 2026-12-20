@@ -12,7 +12,7 @@
  */
 
 import { test as base, type BrowserContext, type Page } from '@playwright/test';
-import { CDP_PORT_EXTENSION, connectOverCDPWithGuidance, getTestConfig } from './test-env';
+import { getTestConfig, withTestBrowserContext } from './test-env';
 import { configureExtension } from './chrome-extensions';
 
 type TestFixtures = {
@@ -30,19 +30,7 @@ type WorkerFixtures = {
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   _sharedContext: [
     async ({}, use) => {
-      const browser = await connectOverCDPWithGuidance(
-        CDP_PORT_EXTENSION,
-        'open-browser-with-extension.sh',
-        { launchIfMissing: true }
-      );
-      const ctx = browser.contexts()[0];
-      if (!ctx) throw new Error('No browser context found — is the browser open?');
-      // Make sure the extension is OFF for this suite. No-op if already off.
-      await configureExtension(ctx, { enabled: false });
-      await use(ctx);
-      // Don't re-enable on teardown: the next suite's fixture will flip it
-      // back on, and leaving it off if no further suite runs matches what
-      // the user just asked for.
+      await withTestBrowserContext(use);
     },
     { scope: 'worker' },
   ],
@@ -57,6 +45,11 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   _sharedPage: [
     async ({ _sharedContext, testDocUrl }, use) => {
+      // Make sure the extension is OFF for this suite. No-op if already off.
+      // We don't re-enable it on teardown: the next suite's fixture will flip
+      // it back on, and leaving it off if no further suite runs matches what
+      // the user just asked for.
+      await configureExtension(_sharedContext, { enabled: false });
       // Reuse a disposable tab (about:blank or already on Docs) rather
       // than creating a new one — `newPage` via CDP's `Target.createTarget`
       // activates the new tab and raises the OS window. If no such tab

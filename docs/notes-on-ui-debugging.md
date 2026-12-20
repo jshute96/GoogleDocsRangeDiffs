@@ -19,16 +19,23 @@ In a Node script, connect over CDP:
 
 ```js
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
-const ctx = browser.contexts()[0];
-let page = ctx.pages().find(p => p.url().includes('docs.google.com/document'));
-if (!page) page = await ctx.newPage();
+try {
+  const ctx = browser.contexts()[0];
+  let page = ctx.pages().find(p => p.url().includes('docs.google.com/document'));
+  if (!page) page = await ctx.newPage();
+  // ...
+} finally {
+  await browser.close();
+}
 ```
 
 - `contexts()[0]` — the persistent profile's default context.
 - Reuse an existing page by URL rather than opening a new one — a fresh
   page bypasses whatever interactive state the user has.
-- **Don't call `browser.close()`** — it would close the user's interactive
-  session. Close pages you opened; leave the rest alone.
+- **Call `browser.close()` when done.** On a CDP connection it only
+  disconnects; the browser and its tabs stay open. Exiting without it leaks
+  a `/tmp/playwright-artifacts-*` dir.
+- Close pages you opened; leave the rest alone.
 
 ## Reloading the extension after code changes
 
