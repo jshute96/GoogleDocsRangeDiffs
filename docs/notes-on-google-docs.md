@@ -135,7 +135,8 @@ const input = label && document.getElementById(label.htmlFor);
 ```
 
 The older approach was to click a *different* listitem and then click
-back ("click-away-then-back"); the toggle-twice trick replaces it.
+back ("click-away-then-back"). The toggle-twice trick replaces it, except
+for the oldest version, which has no checkbox (`refetchByReselecting`).
 
 ### Diffs vs Versions mode
 
@@ -159,6 +160,11 @@ control, but it composes with Docs' Highlight-changes checkbox:
   on it, set `drCaptureMode='both'`, single click on the checkbox to
   re-check it. The toggle's XHR fires `?start=S&end=E`; the capture
   branch records both bounds and lights From=To on selected.
+
+With the oldest version selected there is no checkbox to click, so both
+transitions use `refetchByReselecting` instead. The checkbox state can then
+differ from the mode. The rewrite strips any `start` in Versions mode, and
+the polarity fix recovers a missing `start` in Diffs mode.
 
 **Per-row buttons in Versions mode:** `applyVersionsModeButtons` pivots
 on SelectedTile —
@@ -313,7 +319,7 @@ diff view and the "Total: N edits" counter.
 
 Google Docs sometimes drops `start` from `showrevision` URLs on large docs — sticky, breaks revision navigation. The extension detects and works around it. See [`fix-google-docs-start-version-bug.md`](fix-google-docs-start-version-bug.md) for the bug description, workaround design, assumptions, test coverage, and interactive testing notes.
 
-Docs also omits `start` for the oldest version, and removes the "Highlight changes" checkbox while that version is selected. The toggle-based refetch is unavailable there. See "Oldest version" in the same doc.
+Docs also omits `start` for the oldest version, and removes the "Highlight changes" checkbox while that version is selected. The toggle-based refetch is unavailable there, so the extension clicks another row and back. See "Oldest version" in the same doc.
 
 ### Auto-fired showrevision (no click)
 

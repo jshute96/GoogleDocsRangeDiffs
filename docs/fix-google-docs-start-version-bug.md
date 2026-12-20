@@ -63,7 +63,13 @@ So the interceptor assumes first, and the content script checks:
 2. 50ms later, `verifyOldestAssumption` looks for the checkbox. If it is gone, the version is the oldest and the capture stands.
 3. If the checkbox is still there, the row is only the last one loaded so far, since long lists load more rows on scroll. The content script restores the previous range and redoes the capture with a polarity-fix toggle.
 
-Step 3 can happen whenever "Highlight changes" is unchecked in Diffs mode: after a slow-diff fallback, or after "Diff full history" is used from Versions mode.
+Step 3 can happen whenever "Highlight changes" is unchecked in Diffs mode:
+
+- After a slow-diff fallback.
+- After "Diff full history" is used from Versions mode.
+- After switching from Versions to Diffs with the oldest version selected, since there is no checkbox to toggle.
+
+**Refreshing the view while the oldest version is selected:** the checkbox toggle isn't available, so `refetchByReselecting` clicks the next-newer row and then the oldest row again. `captureForSelected`, `enterVersionsMode` and `enterDiffsMode` use it when the checkbox is missing. A list with only one version has no other row to click, so its view isn't refreshed.
 
 ### Versions mode rewrite
 
@@ -79,7 +85,7 @@ Any code path that drives a refetch via the Highlight-changes checkbox must avoi
 
 Affected paths:
 
-- `enterVersionsMode` / `enterDiffsMode`: always click the checkbox once when the user picks the opposite mode (no `checked`-state gate). `setMode` already early-returns when the requested mode equals the current mode, so a single toggle always corresponds to a real transition.
+- `enterVersionsMode` / `enterDiffsMode`: always click the checkbox once when the user picks the opposite mode (no `checked`-state gate), except with the oldest version selected (see "Oldest version"). `setMode` already early-returns when the requested mode equals the current mode, so a single toggle always corresponds to a real transition.
 - `handleFullHistoryClick`: when the newest item is already selected, toggle the checkbox twice (Docs would no-op a click on the selected item). Two clicks restore checkbox state and fire two refetches that both get rewritten to 1:maxRev. When the newest item is not selected, click it directly — no checkbox involvement.
 
 Why this is sufficient:
@@ -91,6 +97,7 @@ Why this is sufficient:
 
 - `testing/tests/no-extension-docs-version-fallback-bug.spec.ts` reproduces the bug, its stickiness and the one-toggle recovery without the extension, using `armOneShotShowRevisionDelay` to make one diff fetch slow.
 - `testing/tests/version-range-slow-diff.spec.ts` triggers the same bug under the extension and asserts that subsequent click-driven captures recover via the polarity-fix path, plus that Versions mode keeps stripping `start` after the fallback.
+- `testing/tests/version-range-basic.spec.ts` covers the oldest version: selecting it, acting on it while it is already selected, and a last loaded row that isn't the oldest.
 
 ## What we removed
 

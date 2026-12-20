@@ -347,6 +347,32 @@
     checkbox.click();
   }
 
+  // Refetch the selected version when there is no Highlight-changes checkbox to
+  // toggle, which is the case while the oldest version is selected (Docs
+  // removes it). Docs ignores a click on the selected version, so click the
+  // next-newer row and then this one. Each click fires a showrevision that the
+  // interceptor rewrites for the current mode and overrides. Does nothing if
+  // there is no other row to click.
+  function refetchByReselecting(item: Element): void {
+    const items = Array.from(document.querySelectorAll('[aria-label="Versions"] [role="listitem"]'));
+    const neighbor = items[items.indexOf(item) - 1];
+    if (!neighbor) return;
+    document.body.dataset.drToggleRefetchPending = '1';
+    document.body.dataset.drSuppressCapture = '1';
+    try {
+      (neighbor as HTMLElement).click();
+      (item as HTMLElement).click();
+    } finally {
+      delete document.body.dataset.drSuppressCapture;
+    }
+  }
+
+  // The selected version's listitem, or null.
+  function findSelectedItem(): Element | null {
+    const items = document.querySelectorAll('[aria-label="Versions"] [role="listitem"]');
+    return Array.from(items).find((it) => isSelected(it)) ?? null;
+  }
+
   // Handle a From/To click on the already-selected version. Docs won't fire a
   // new showrevision for it, so we can't capture via the normal flow. Instead:
   //  1. Use the natural start/end cached on this item by a prior capture.
@@ -356,11 +382,16 @@
   //  4. Toggle Docs' "Highlight changes" checkbox twice to force a fresh
   //     showrevision pair the interceptor rewrites to the new range. The
   //     selected listitem stays SelectedTile throughout — no visual click-away.
+  //     The oldest version has no checkbox, so it uses refetchByReselecting.
   // Returns true if handled; false if the caller should fall back to the
-  // normal capture path (e.g. no cached natural range yet, or the checkbox
-  // is missing).
+  // normal capture path (e.g. no cached natural range yet).
   function captureForSelected(item: Element, mode: string): boolean {
-    const natStart = (item as HTMLElement).dataset.drNaturalStart;
+    const checkbox = findHighlightChangesCheckbox();
+    // The oldest version (last row, no checkbox) starts at revision 1. Its
+    // start isn't cached if it was only viewed in Versions mode.
+    const rows = document.querySelectorAll('[aria-label="Versions"] [role="listitem"]');
+    const isOldest = !checkbox && rows[rows.length - 1] === item;
+    const natStart = (item as HTMLElement).dataset.drNaturalStart ?? (isOldest ? '1' : undefined);
     const natEnd = (item as HTMLElement).dataset.drNaturalEnd;
     if (!natStart || !natEnd) return false;
     const ns = parseInt(natStart, 10);
@@ -423,11 +454,7 @@
       return true;
     }
 
-    // Range is changing — need a fresh showrevision. Find the checkbox up
-    // front so we don't half-update state if it's missing.
-    const checkbox = findHighlightChangesCheckbox();
-    if (!checkbox) return false;
-
+    // Range is changing — need a fresh showrevision.
     if (mode === 'from' || tookBoth) clearAndHighlight('dr-version-from-btn');
     if (mode === 'to' || tookBoth) clearAndHighlight('dr-version-to-btn');
     updateInBetweenHighlights();
@@ -438,7 +465,8 @@
     // depending on the new state); second toggle restores the checkbox state
     // and fires another showrevision. Both go through the interceptor's
     // rewrite branch with the overrides we just set.
-    toggleHighlightChangesTwice(checkbox);
+    if (checkbox) toggleHighlightChangesTwice(checkbox);
+    else refetchByReselecting(item);
     return true;
   }
 
@@ -653,7 +681,8 @@
   // unchecked, so an "if (!checkbox.checked) return" gate would no-op the
   // mode switch. A single toggle always swaps URL behavior under either
   // polarity, and the Versions-mode rewrite branch strips `start`
-  // regardless, so the displayed content lands correct.
+  // regardless, so the displayed content lands correct. The oldest version has
+  // no checkbox, so it uses refetchByReselecting instead.
   async function enterVersionsMode(): Promise<void> {
     document.body.dataset.drMode = 'versions';
     updateModeButtons();
@@ -671,9 +700,13 @@
     }
     applyVersionsModeButtons();
     const checkbox = findHighlightChangesCheckbox();
-    if (!checkbox) return;
-    document.body.dataset.drToggleRefetchPending = '1';
-    checkbox.click();
+    if (checkbox) {
+      document.body.dataset.drToggleRefetchPending = '1';
+      checkbox.click();
+    } else {
+      const selected = findSelectedItem();
+      if (selected) refetchByReselecting(selected);
+    }
     await waitForToggleRefetchSettled();
   }
 
@@ -687,7 +720,7 @@
   // a transient window where no element has the SelectedTile class and
   // armBothOnSelected silently bails.
   //
-  // We always toggle (regardless of current checkbox state) for the same
+  // When there is a checkbox, we toggle it whatever its state, for the same
   // polarity-flip reason as enterVersionsMode: under inverted polarity
   // (issue #2), Versions mode leaves the checkbox checked, so an
   // "if (checkbox.checked) return" gate would no-op the mode switch.
@@ -698,12 +731,13 @@
     updateModeButtons();
     // Entering Diffs arms a fresh both-on-selected range, not sticky-from-one.
     delete document.body.dataset.drStickyFromOne;
+    const selected = findSelectedItem();
     const checkbox = findHighlightChangesCheckbox();
-    if (!checkbox) return;
-    const items = document.querySelectorAll('[aria-label="Versions"] [role="listitem"]');
-    let selected: Element | null = null;
-    for (let i = 0; i < items.length; i++) {
-      if (isSelected(items[i])) { selected = items[i]; break; }
+    if (!checkbox) {
+      // Oldest version: its range is known, so no request is needed to learn it.
+      if (selected) captureForSelected(selected, 'both');
+      await waitForToggleRefetchSettled();
+      return;
     }
     if (selected) {
       const oldPending = document.querySelector('.dr-pending-capture');
@@ -962,7 +996,7 @@
       // If the user pressed on the already-selected version via the revision
       // body/label, Docs won't fire a new showrevision — `captureForSelected`
       // applies the range from the cached natural values and forces a
-      // refetch by toggling Highlight changes twice. The expand/collapse
+      // refetch (see captureForSelected). The expand/collapse
       // arrow is different: clicking it *does* fire a showrevision
       // (expanding children changes the range Docs fetches for this
       // revision), so skip this branch and fall through to the standard
@@ -1050,9 +1084,7 @@
     if (!findHighlightChangesCheckbox()) return;
     // The user has already started another capture, which replaces this one.
     if (document.body.dataset.drCaptureMode) return;
-    const selected = Array.from(
-      document.querySelectorAll('[aria-label="Versions"] [role="listitem"]')
-    ).find((it) => isSelected(it));
+    const selected = findSelectedItem();
     if (!selected) return;
 
     const { mode, start, end } = JSON.parse(saved) as
@@ -1076,6 +1108,11 @@
     const checkbox = findHighlightChangesCheckbox();
     if (!checkbox) {
       console.log('[RangeDiffs] polarity fix: Highlight changes checkbox not found');
+      // Nothing will complete this capture, so drop it. Otherwise it would
+      // affect the next request.
+      delete document.body.dataset.drCaptureMode;
+      delete document.body.dataset.drPolarityFixTried;
+      document.querySelector('.dr-pending-capture')?.classList.remove('dr-pending-capture');
       return;
     }
     // drToggleRefetchPending: gates waitForCaptureSettled so tests don't

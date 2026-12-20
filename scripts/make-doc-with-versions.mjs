@@ -99,9 +99,20 @@ async function disconnectAll() {
   await Promise.all(browsers.map(b => b.close().catch(() => {})));
 }
 
+// The edit loop runs for minutes, so Ctrl-C is a normal way to stop it.
+let interrupted = false;
+process.once("SIGINT", async () => {
+  interrupted = true;
+  await disconnectAll();
+  process.exit(130);
+});
+
 // Never returns. Callers must `await` it, or they keep running while the
 // browsers disconnect.
 async function fail(msg, err) {
+  // Disconnecting on Ctrl-C makes the step in progress fail. Don't report that;
+  // wait for the SIGINT handler to exit.
+  if (interrupted) await new Promise(() => {});
   console.error("ERROR: " + msg + (err ? ` (${err.message})` : ""));
   await disconnectAll();
   process.exit(1);

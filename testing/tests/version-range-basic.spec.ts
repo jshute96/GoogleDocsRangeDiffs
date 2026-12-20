@@ -13,6 +13,7 @@ import {
   getRangeState,
   expectRange,
   extractDiffContents,
+  extractVersionContents,
   clickListitem,
   clickFrom,
   clickTo,
@@ -126,4 +127,59 @@ test('last loaded row that is not the oldest version: range uses its real start'
   await clickListitem(page, target);
   await expectRange(page, target, target);
   expect((await getRangeState(page)).overrides).toEqual(expected);
+});
+
+// Docs removes the Highlight changes checkbox while the oldest version is
+// selected, so these actions can't use it to refresh the view. Each test checks
+// the displayed content as well as the range, to prove the view was refreshed.
+
+test('oldest version already selected: clicking it narrows a wider range to it', async ({ page, diffResponses }) => {
+  const n = (await getRangeState(page)).itemCount;
+  await clickListitem(page, 1);
+  await clickFrom(page, n - 1);
+  await expectRange(page, n - 1, 1);
+
+  diffResponses.clear();
+  await clickListitem(page, n - 1);
+  await expectRange(page, n - 1, n - 1);
+  expect((await getRangeState(page)).selectedIdx).toBe(n - 1);
+  const { before, after } = await extractDiffContents(page, diffResponses);
+  expect(before).toBe('');
+  expect(after).toBe(recorder.versions[n - 1].after);
+});
+
+test('oldest version selected: switching to Versions and back refreshes the view', async ({ page, diffResponses }) => {
+  const n = (await getRangeState(page)).itemCount;
+  await clickListitem(page, 1);
+  await clickFrom(page, n - 1);
+
+  diffResponses.clear();
+  await clickModeToggle(page, 'versions');
+  const shown = await extractVersionContents(page, diffResponses, recorder.versionEnds[n - 1]);
+  expect(shown.after).toBe(recorder.versions[n - 1].after);
+  expect((await getRangeState(page)).selectedIdx).toBe(n - 1);
+
+  diffResponses.clear();
+  await clickModeToggle(page, 'diffs');
+  await expectRange(page, n - 1, n - 1);
+  expect((await getRangeState(page)).selectedIdx).toBe(n - 1);
+  const { after } = await extractDiffContents(page, diffResponses);
+  expect(after).toBe(recorder.versions[n - 1].after);
+});
+
+test('oldest version selected in Versions mode: End here builds a range from it', async ({ page, diffResponses }) => {
+  const n = (await getRangeState(page)).itemCount;
+  // The row next to the oldest is the one the extension clicks to refresh the
+  // view, so test it as well as a row further away.
+  for (const target of [1, n - 2]) {
+    await clickModeToggle(page, 'versions');
+    await clickListitem(page, n - 1);
+    diffResponses.clear();
+    await clickTo(page, target);
+    await expectRange(page, n - 1, target);
+    expect((await getRangeState(page)).overrides.start).toBe('1');
+    const { before, after } = await extractDiffContents(page, diffResponses);
+    expect(before).toBe('');
+    expect(after).toBe(recorder.versions[target].after);
+  }
 });
