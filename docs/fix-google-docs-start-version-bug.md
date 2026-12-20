@@ -16,15 +16,24 @@ Google Docs sometimes fires a `showrevision` request without a `start` parameter
 ### Trigger
 
 - Reproduced in `testing/tests/no-extension-docs-version-fallback-bug.spec.ts`. The test injects a 5s delay around `XMLHttpRequest.send` / `window.fetch` for the next `showrevision` carrying `start=`, simulating a slow diff fetch for one request.
-- After the slow request, Docs auto-fires a follow-up `showrevision` *without* `start=` and renders a single-revision view — even though "Highlight changes" is still visibly checked.
+- After the slow request, Docs auto-fires a follow-up `showrevision` *without* `start=` and renders a single-revision view.
+- Docs also unchecks "Highlight changes" when it falls back (observed December 2026). Earlier it left the box checked, which is the inverted polarity described below.
 
 ### Polarity model
 
-- "Polarity" = the relationship between Highlight-changes checkbox state and the kind of `showrevision` URL Docs sends.
-  - **Normal polarity**: checkbox checked → `start+end`; unchecked → `end` only.
-  - **Inverted polarity** (post-bug): checkbox checked → `end` only; unchecked → `start+end`.
-- Each slow-diff trigger flips the polarity. Toggling the checkbox does *not* flip the polarity — it just moves along the current polarity's mapping.
-- Tab reload resets polarity to normal. Closing and reopening the Version History pane also resets it. A second slow-diff trigger flips polarity back to normal (observed empirically; not asserted in the repro).
+"Polarity" is the relationship between the Highlight-changes checkbox state and the kind of `showrevision` URL Docs sends.
+
+- **Normal polarity**: checkbox checked → `start+end`; unchecked → `end` only.
+- **Inverted polarity**: checkbox checked → `end` only; unchecked → `start+end`.
+
+**Observed in December 2026** (on our test doc, with an injected delay): the slow-diff bug still occurs, but the fallback now unchecks the box, so polarity stays normal. Docs sends no `start` until the box is checked again. We don't know when this changed or whether it applies to all accounts.
+
+**Earlier Docs:** the fallback left the box checked and inverted the polarity.
+
+- Toggling the checkbox moved along the current polarity's mapping without changing it.
+- Reloading the tab, or closing and reopening Version History, reset polarity to normal. A second slow diff also flipped it back.
+
+The workaround doesn't depend on which one applies: in both cases, one toggle produces a `start+end` URL.
 
 ## The fix: polarity-fix toggle
 
@@ -40,6 +49,21 @@ Single mechanism for the entire bug, including session start in inverted polarit
 - `drPolarityFixTried` is set with the polarity-fix request and cleared on the next successful capture.
 - If the toggle's refetch *also* arrives without `start`, the second pass clears capture state and falls through.
 - The displayed result may be wrong in that pathological case, but the page doesn't loop.
+
+### Oldest version
+
+Docs also omits `start` for the oldest version, because nothing older exists to diff against. The toggle can't help there:
+
+- Docs removes the "Highlight changes" checkbox while the oldest version is selected, so there is nothing to toggle.
+- The checkbox is still present at `XHR.open()` and is removed just after, so the interceptor can't use its absence as a signal.
+
+So the interceptor assumes first, and the content script checks:
+
+1. If `start` is missing and the selected version is the last row (`isLastVersionSelected`), the interceptor captures with `start=1` and sets `drOldestAssumed`.
+2. 50ms later, `verifyOldestAssumption` looks for the checkbox. If it is gone, the version is the oldest and the capture stands.
+3. If the checkbox is still there, the row is only the last one loaded so far, since long lists load more rows on scroll. The content script restores the previous range and redoes the capture with a polarity-fix toggle.
+
+Step 3 can happen whenever "Highlight changes" is unchecked in Diffs mode: after a slow-diff fallback, or after "Diff full history" is used from Versions mode.
 
 ### Versions mode rewrite
 
@@ -65,8 +89,8 @@ Why this is sufficient:
 
 ## Coverage
 
-- `testing/tests/no-extension-docs-version-fallback-bug.spec.ts` reproduces the bug + polarity XOR without the extension, using `armOneShotShowRevisionDelay` to make one diff fetch slow.
-- `testing/tests/version-range-slow-diff.spec.ts` triggers the same bug under the extension and asserts that subsequent click-driven captures recover via the polarity-fix path, plus that Versions mode keeps stripping `start` across the polarity flip.
+- `testing/tests/no-extension-docs-version-fallback-bug.spec.ts` reproduces the bug, its stickiness and the one-toggle recovery without the extension, using `armOneShotShowRevisionDelay` to make one diff fetch slow.
+- `testing/tests/version-range-slow-diff.spec.ts` triggers the same bug under the extension and asserts that subsequent click-driven captures recover via the polarity-fix path, plus that Versions mode keeps stripping `start` after the fallback.
 
 ## What we removed
 
@@ -88,7 +112,7 @@ The dance code is preserved in git history at the commit before its removal.
 
 ## What we learned
 
-- **The bug is a polarity flip, not a permanent break.** The earlier mental model was "Docs forgets how to send `start`; we have to compute it ourselves." The actual model is simpler: there's a single internal flag that XORs with the checkbox state, and toggling the checkbox always lets us reach a state where Docs sends `start`.
+- **The bug is a recoverable state, not a permanent break.** (This describes Docs before it began unchecking the box; see "Polarity model".) The earlier mental model was "Docs forgets how to send `start`; we have to compute it ourselves." The actual model is simpler: there's a single internal flag that XORs with the checkbox state, and toggling the checkbox always lets us reach a state where Docs sends `start`.
 - **The `Highlight changes` checkbox is the steering wheel.** We treat our `Diffs|Versions` toggle as the user-facing control and manipulate Highlight changes ourselves to get the kind of read we need. The checkbox is hidden from the user (see "Hidden Highlight-changes checkbox" above) so polarity-fix toggles happen invisibly.
 - **The reproduction matters more than the workaround.** Once we could trigger the bug deterministically (delay injection on the next `start+` showrevision), the polarity model fell out of the data, and the workaround design followed from the model. The previous workaround was reverse-engineered from symptoms without a reliable trigger; that's why it was more elaborate than necessary.
 - **Cache one thing well, not many things.** `drNaturalStart`/`drNaturalEnd` on listitems is still useful for `captureForSelected` (clicking the already-selected version), but the elaborate cache-lifetime/invalidation rules the dance demanded are gone.

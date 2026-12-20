@@ -21,6 +21,7 @@ import {
 } from '../helpers-extension';
 import {
   createRecorder,
+  initCaptureRange,
   registerBeforeEachReset,
   registerContentChainSweep,
   expectDiffContents,
@@ -113,10 +114,7 @@ test('URL rewrite: setting From=item[2], To=item[0] sends start=item2.start, end
   // For items 1+, click each and read the "orig request" line.
   const count = Math.min(4, await page.locator('[aria-label="Versions"] [role="listitem"]').count());
   const ranges: Array<{ start: number; end: number }> = [];
-  const initLog = logs.all().find((l) => l.includes('orig request') && l.includes('mode=both'));
-  const initM = initLog?.match(/orig request:\s*(\d+)\s*to\s*(\d+)/);
-  if (!initM) throw new Error('no init-capture orig request in logs');
-  ranges[0] = { start: Number(initM[1]), end: Number(initM[2]) };
+  ranges[0] = initCaptureRange(logs.all());
   for (let i = 1; i < count; i++) {
     const before = logs.all().length;
     await clickListitem(page, i);

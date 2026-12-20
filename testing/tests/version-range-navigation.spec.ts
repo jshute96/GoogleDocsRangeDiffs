@@ -27,6 +27,7 @@ import {
 } from '../helpers-extension';
 import {
   createRecorder,
+  initCaptureRange,
   registerBeforeEachReset,
   registerContentChainSweep,
 } from '../version-range-shared';
@@ -111,10 +112,7 @@ test('Diff full history (item[0] already selected): spans full list, item[0] sta
 
   // Pull the doc's max revision out of the init-capture "orig request" log
   // (item[0]'s natural end = doc's latest revision).
-  const initLog = logs.all().find((l) => l.includes('orig request') && l.includes('mode=both'));
-  const initM = initLog?.match(/orig request:\s*(\d+)\s*to\s*(\d+)/);
-  if (!initM) throw new Error('no init-capture orig request in logs');
-  const maxRev = Number(initM[2]);
+  const maxRev = initCaptureRange(logs.all()).end;
 
   await clickDiffFullHistory(page);
 
@@ -143,10 +141,7 @@ test('Diff full history (item[0] already selected): spans full list, item[0] sta
 });
 
 test('Diff full history (item[0] not selected): spans full list, item[0] becomes selected', async ({ page, logs, diffResponses }) => {
-  const initLog = logs.all().find((l) => l.includes('orig request') && l.includes('mode=both'));
-  const initM = initLog?.match(/orig request:\s*(\d+)\s*to\s*(\d+)/);
-  if (!initM) throw new Error('no init-capture orig request in logs');
-  const maxRev = Number(initM[2]);
+  const maxRev = initCaptureRange(logs.all()).end;
 
   // Move selection off item[0].
   await clickListitem(page, 2);

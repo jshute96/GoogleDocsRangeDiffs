@@ -7,6 +7,7 @@
  * and uses its own recorder.
  */
 
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures-extension';
 import {
   getRangeState,
@@ -16,6 +17,8 @@ import {
   clickFrom,
   clickTo,
   clickDateLabel,
+  clickDiffFullHistory,
+  clickModeToggle,
 } from '../helpers-extension';
 import {
   createRecorder,
@@ -85,4 +88,42 @@ test('From=oldest, To=second-oldest: before empty, after non-empty', async ({ pa
   const { before, after } = await extractDiffContents(page, diffResponses);
   expect(before).toBe('');
   expect(after.length).toBeGreaterThan(0);
+});
+
+// After Versions mode and "Diff full history", Highlight changes is unchecked
+// while in Diffs mode, so Docs omits `start` for every version. The next two
+// tests check that only the real oldest version is treated as starting at 1.
+async function leaveHighlightChangesUnchecked(page: Page): Promise<void> {
+  await clickModeToggle(page, 'versions');
+  await clickListitem(page, 1);
+  await clickDiffFullHistory(page);
+}
+
+test('oldest version with Highlight changes unchecked: range starts at 1', async ({ page }) => {
+  const n = (await getRangeState(page)).itemCount;
+  await leaveHighlightChangesUnchecked(page);
+  await clickListitem(page, n - 1);
+  await expectRange(page, n - 1, n - 1);
+  expect((await getRangeState(page)).overrides.start).toBe('1');
+});
+
+test('last loaded row that is not the oldest version: range uses its real start', async ({ page }) => {
+  const n = (await getRangeState(page)).itemCount;
+  expect(n).toBeGreaterThan(3);
+  const target = n - 2;
+  await clickListitem(page, target);
+  const expected = (await getRangeState(page)).overrides;
+  expect(Number(expected.start)).toBeGreaterThan(1);
+
+  await leaveHighlightChangesUnchecked(page);
+  // Simulate a partly loaded list. The extension finds rows by role, so this
+  // hides the oldest row from it. Removing the row would break Docs' own click
+  // handling. The next test's reset rebuilds the list.
+  await page.evaluate(() => {
+    const items = document.querySelectorAll('[aria-label="Versions"] [role="listitem"]');
+    items[items.length - 1].removeAttribute('role');
+  });
+  await clickListitem(page, target);
+  await expectRange(page, target, target);
+  expect((await getRangeState(page)).overrides).toEqual(expected);
 });

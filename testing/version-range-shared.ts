@@ -61,6 +61,20 @@ export function createRecorder(): VersionRecorder {
 }
 
 /**
+ * The range in the init capture's request: the newest version's own start, and
+ * the doc's latest revision as `end`. Skips requests without `start`, since
+ * re-entry after Versions mode can send one before the request that completes
+ * the capture.
+ */
+export function initCaptureRange(lines: string[]): { start: number; end: number } {
+  for (const line of lines) {
+    const m = line.match(/orig request:\s*(\d+)\s*to\s*(\d+)\s*\(mode=both\)/);
+    if (m) return { start: Number(m[1]), end: Number(m[2]) };
+  }
+  throw new Error('no init-capture orig request in logs');
+}
+
+/**
  * Registers the shared `beforeEach` used by all version-range specs: clears
  * logs and resets the range via exit/re-enter VH (which fires a fresh
  * init-capture so every test starts from item[0]).

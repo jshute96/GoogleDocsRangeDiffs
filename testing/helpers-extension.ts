@@ -92,7 +92,10 @@ async function waitForCaptureSettled(page: Page, timeoutMs = 3000): Promise<void
       // being set and the observer task firing, the other gates are all
       // briefly clear — without this guard a poll could return "settled"
       // mid-handshake.
-      !document.body.dataset.drPendingPolarityFix,
+      !document.body.dataset.drPendingPolarityFix &&
+      // Set while the content script checks that a version captured with
+      // start=1 really is the oldest.
+      !document.body.dataset.drOldestAssumed,
     null,
     { timeout: timeoutMs }
   );
@@ -115,6 +118,13 @@ export async function openDocAndVersionHistory(
 ): Promise<Page> {
   const page = existingPage ?? (await context.newPage());
   await page.goto(docUrl, { waitUntil: 'domcontentloaded' });
+  // Wait for the MAIN-world interceptor, which defines showRevisions(). If the
+  // panel opens first, Docs' initial request bypasses it and no range is set.
+  await page.waitForFunction(
+    () => typeof (window as Window & { showRevisions?: unknown }).showRevisions === 'function',
+    null,
+    { timeout: 15_000 }
+  );
   // Click the toolbar clock icon to open Version History. We prefer this
   // over `Control+Alt+Shift+KeyH` because the keyboard shortcut only
   // reaches Docs' hidden text-event-target iframe handler when the OS
@@ -314,17 +324,22 @@ export async function exitVersionHistory(page: Page): Promise<void> {
 
 /**
  * Re-enter version history after a prior exit. Same click as the first
- * open, but specifically waits for the extension's From/To highlight to
- * reappear on the selected item — that's the init-capture's signal.
+ * open, but waits for the init capture to set a range and highlight From/To
+ * on the selected item. The highlight alone isn't enough: it can be restored
+ * from the previous session before the new capture lands.
  */
 export async function reenterVersionHistory(page: Page): Promise<void> {
   await page.locator('#docs-revisions-appbarbutton').click();
   await ensureVersionsListVisible(page, 10_000);
   await page.waitForFunction(
-    () => !!document.querySelector('.dr-version-from-btn.dr-btn-highlighted'),
+    () =>
+      !document.body.dataset.drInitCapture &&
+      !!document.body.dataset.drOverrideStart &&
+      !!document.querySelector('.dr-version-from-btn.dr-btn-highlighted'),
     null,
     { timeout: 10_000 }
   );
+  await waitForCaptureSettled(page);
 }
 
 /**

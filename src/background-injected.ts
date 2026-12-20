@@ -92,6 +92,22 @@ function revisionInterceptorFunc(): void {
     if (consumeKey) delete document.body.dataset[consumeKey];
   }
 
+  // Docs omits `start` for the oldest version, since there is nothing older to
+  // diff against. That version always starts at revision 1. The polarity fix
+  // (issue #2) can't recover it: no checkbox state produces a `start`, and Docs
+  // removes the "Highlight changes" checkbox while the oldest version is
+  // selected.
+  //
+  // The removal happens just after XHR.open(), so here we can only check for
+  // the last row. Long lists load more rows on scroll, so that row may not be
+  // the oldest. The content script checks the assumption once Docs has had
+  // time to remove the checkbox (verifyOldestAssumption).
+  function isLastVersionSelected(): boolean {
+    const items = document.querySelectorAll('[aria-label="Versions"] [role="listitem"]');
+    const c = (items[items.length - 1] as HTMLElement | undefined)?.className || '';
+    return c.indexOf('SelectedTile') !== -1 && c.indexOf('UnselectedTile') === -1;
+  }
+
   function rewriteRevisionUrl(url: string): string {
     if (url.indexOf('/showrevision?') === -1) return url;
 
@@ -106,6 +122,8 @@ function revisionInterceptorFunc(): void {
 
     const origStartStr = searchParams.get('start');
     const origEndStr = searchParams.get('end');
+    // A newer request makes any pending check of an earlier one obsolete.
+    delete document.body?.dataset.drOldestAssumed;
 
     // Note: in Versions mode we expect `start` to be absent on incoming
     // URLs (Highlight changes is unchecked under normal polarity, which
@@ -198,8 +216,22 @@ function revisionInterceptorFunc(): void {
     // accordingly, then update which version's buttons are highlighted.
     const captureMode = document.body?.dataset.drCaptureMode;
     if (captureMode) {
-      const origStart = origStartStr ? parseInt(origStartStr, 10) : null;
+      let origStart = origStartStr ? parseInt(origStartStr, 10) : null;
       const origEnd = origEndStr ? parseInt(origEndStr, 10) : null;
+
+      // Oldest version: assume start=1, and save what the content script needs
+      // to redo this capture if the assumption is wrong. After a polarity-fix
+      // toggle, `start` is missing for some other reason, so don't assume.
+      if (origStart === null && origEnd !== null
+          && !document.body.dataset.drPolarityFixTried
+          && isLastVersionSelected()) {
+        origStart = 1;
+        document.body.dataset.drOldestAssumed = JSON.stringify({
+          mode: captureMode,
+          start: document.body.dataset.drOverrideStart ?? null,
+          end: document.body.dataset.drOverrideEnd ?? null,
+        });
+      }
 
       // Missing-start handling (issue #2): Docs sometimes fires a
       // showrevision without a `start` param on large docs — sticky in

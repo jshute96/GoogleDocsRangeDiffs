@@ -26,7 +26,10 @@ async function withExtensionsPage<T>(
       const toolbar = mgr?.shadowRoot?.querySelector('extensions-toolbar') as HTMLElement | null;
       const devToggle = toolbar?.shadowRoot?.querySelector('#devMode') as HTMLElement | null;
       if (!devToggle) return false;
-      if (devToggle.getAttribute('aria-pressed') !== 'true') devToggle.click();
+      // `checked` is the toggle's own state attribute. Its ARIA attributes
+      // have changed between Chromium versions, and misreading the state as
+      // off would click dev mode off, which disables unpacked extensions.
+      if (!devToggle.hasAttribute('checked')) devToggle.click();
       return true;
     });
     if (!devModeOk) {
@@ -66,7 +69,17 @@ export async function configureExtension(
   options: ConfigureOptions
 ): Promise<void> {
   await withExtensionsPage(context, async (page) => {
-    const result = await page.evaluate(({ extensionName, want, doReload }) => {
+    const result = await page.evaluate(async ({ extensionName, want, doReload }) => {
+      // The card re-renders asynchronously after a toggle, and only shows
+      // the reload button while the extension is on.
+      const waitFor = async (cond: () => boolean): Promise<boolean> => {
+        const deadline = Date.now() + 5000;
+        while (!cond()) {
+          if (Date.now() > deadline) return false;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        return true;
+      };
       const mgr = document.querySelector('extensions-manager') as HTMLElement | null;
       const itemList = mgr?.shadowRoot?.querySelector('extensions-item-list') as HTMLElement | null;
       const items = itemList?.shadowRoot?.querySelectorAll('extensions-item') || [];
@@ -79,13 +92,19 @@ export async function configureExtension(
         let toggled = false;
         if (isOn !== want) {
           toggle.click();
+          if (!(await waitFor(() => toggle.hasAttribute('checked') === want))) {
+            return { status: 'toggle-had-no-effect' as const };
+          }
           toggled = true;
         }
         let reloaded = false;
         if (want && doReload) {
-          const btn = item.shadowRoot?.querySelector('#dev-reload-button') as HTMLElement | null;
-          if (!btn) return { status: 'no-reload-button' as const };
-          btn.click();
+          const getButton = () =>
+            item.shadowRoot?.querySelector('#dev-reload-button') as HTMLElement | null;
+          if (!(await waitFor(() => !!getButton()))) {
+            return { status: 'no-reload-button' as const };
+          }
+          getButton()!.click();
           reloaded = true;
         }
         return { status: 'ok' as const, toggled, reloaded };

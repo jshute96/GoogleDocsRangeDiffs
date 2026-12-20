@@ -131,7 +131,7 @@ and re-runs worker setup at each project boundary:
     URL rewrite.
   - `version-range-navigation.spec.ts` — dropdown switches, VH
     exit/reenter, Diff full history.
-  - `version-range-slow-diff.spec.ts` — Docs slow-diff polarity-flip
+  - `version-range-slow-diff.spec.ts` — Docs slow-diff fallback
     bug (issue #2): triggers via injected delay, asserts polarity-fix
     recovery.
 - `testing/version-range-shared.ts` — scaffolding shared by those
@@ -202,6 +202,14 @@ and re-runs worker setup at each project boundary:
   fails after a Chrome upgrade, update the selectors in
   `testing/chrome-extensions.ts`. The helper matches the extension by
   its manifest `name` (currently "Google Docs Range Diffs").
+  - Read toggle state from the `checked` attribute, not ARIA attributes,
+    which have changed between Chromium versions.
+  - Misreading dev mode as off clicks it off. Chrome then disables
+    unpacked extensions and hides the reload button.
+- **Wait for the interceptor before opening Version History.** Docs sends
+  its first `showrevision` right after the click. If the MAIN-world script
+  isn't installed yet, the init capture never completes.
+  `openDocAndVersionHistory` waits for `window.showRevisions`.
 - **Log-consuming tests use the shared `logs` fixture.** Its console
   listener is attached before the shared page navigates, so no per-test
   setup is needed — just read `logs.all()`. `captureRangeDiffsLogs` is
@@ -243,14 +251,16 @@ The bug + the polarity-fix workaround are documented in
 Reproduction is via `armOneShotShowRevisionDelay` (in
 `testing/network-injection.ts`), which delays the next outgoing
 `showrevision` carrying `start=` long enough to trigger Docs' fallback.
-The no-extension spec proves the bug + polarity XOR; the extension spec
-proves recovery.
+The no-extension spec proves the bug and the one-toggle recovery; the
+extension spec proves recovery. Docs doesn't cancel the delayed request,
+so call `finishShowRevisionDelay` in an `afterEach` to keep the late
+response, or an unused delay, out of the next test.
 
 There are no DevTools-callable toggles for this bug — the simulation
 flag (`drSimulateMissingStart`) and the legacy workaround toggle
 (`drEnableMissingStartWorkaround`) were removed when the
 inference/dance code was retired. Use the delay-injection helper from a
-test, or reload the page to clear inverted polarity left by an earlier
+test, or reload the page to clear the fallback state left by an earlier
 manual reproduction.
 
 ### Test fixtures

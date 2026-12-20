@@ -7,15 +7,10 @@
  *      "version-only" state.
  *   2. From that point on Docs auto-fires a follow-up `/showrevision` with
  *      only `end=` and renders the result as a single-revision view (no
- *      diff annotations) — even though the "Highlight changes" checkbox
- *      remains visibly checked.
+ *      diff annotations). It also unchecks "Highlight changes".
  *   3. State is sticky: every subsequent version click also fires
  *      `/showrevision?...&end=N` (no `start`).
- *   4. Toggling "Highlight changes" XORs the relationship between
- *      checkbox and behavior — the checkbox starts producing the
- *      "wrong" kind of fetch relative to its visible state.
- *   5. A second slow diff flips the polarity back to consistent with
- *      the checkbox.
+ *   4. Toggling "Highlight changes" back on restores `start=` and diffs.
  *
  * These tests don't load the extension — they observe Docs directly so
  * we can document the exact failure mode our extension needs to work
@@ -91,7 +86,7 @@ async function toggleAndAwait(
 /**
  * Diagnostic walkthrough: prove our network-injection works, prove we
  * can distinguish diff from version responses, then trigger the bug
- * and watch its sticky / XOR behavior. Each phase logs its observation
+ * and watch its sticky behavior and recovery. Each phase logs its observation
  * so failures point at the exact phase that broke.
  *
  * This is one big test on purpose — the bug + healing protocol is
@@ -102,10 +97,10 @@ async function toggleAndAwait(
 t('docs slow-diff fallback walkthrough', async ({ page }) => {
   test.setTimeout(120_000);
 
-  // Reload the doc to drop any in-memory polarity state left by a
+  // Reload the doc to drop any in-memory fallback state left by a
   // previous run. The shared CDP browser persists tabs across `pnpm test`
-  // invocations, so without an explicit reload we may inherit an
-  // inverted-polarity session and the baseline phases would observe
+  // invocations, so without an explicit reload we may inherit a
+  // session that already fell back, and the baseline phases would observe
   // the wrong behavior. Clear storage too — Docs caches some session
   // state in IndexedDB that would otherwise survive a reload.
   await page.evaluate(async () => {
@@ -114,14 +109,16 @@ t('docs slow-diff fallback walkthrough', async ({ page }) => {
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(5000);
+  const buf = captureShowRevisions(page);
   await page.locator('#docs-revisions-appbarbutton').click();
   await page.waitForSelector('[aria-label="Versions"] [role="listitem"]', {
     timeout: 15_000,
   });
   // Reset cycle index so each test run starts at a predictable item.
   cycleIdx = 1;
-
-  const buf = captureShowRevisions(page);
+  // Opening the panel loads the newest version. Wait for that response, or
+  // each later phase would read the response of the step before it.
+  await waitForShowRevisionMatching(buf, () => true, 15_000);
 
   // -------------------------------------------------------------------
   // Phase 1: baseline — checked Highlight changes produces start+diff.
@@ -184,11 +181,16 @@ t('docs slow-diff fallback walkthrough', async ({ page }) => {
   console.log('[phase3] bug click idx=' + idxC + ' fallback → ' + fmt(fallback));
   expect(fallback.start).toBeUndefined();
   expect(fallback.isDiff).toBe(false);
-  expect(await getHighlightChangesChecked(page)).toBe(true);
+  expect(
+    await getHighlightChangesChecked(page),
+    'phase3: the fallback unchecks Highlight changes'
+  ).toBe(false);
+  // Let the delayed response arrive so phase 4 doesn't read it.
+  await waitForShowRevisionMatching(buf, (r) => r.start !== undefined, 15_000);
 
   // -------------------------------------------------------------------
-  // Phase 4: stickiness — subsequent clicks (with checkbox still
-  // checked) should also produce no-start responses.
+  // Phase 4: stickiness — subsequent clicks should also produce no-start
+  // responses.
   // -------------------------------------------------------------------
   buf.clear();
   const idxD = await clickNextListitem(page);
@@ -198,25 +200,17 @@ t('docs slow-diff fallback walkthrough', async ({ page }) => {
   expect(respD.isDiff).toBe(false);
 
   // -------------------------------------------------------------------
-  // Phase 5: XOR — toggling the checkbox flips the polarity. Now
-  // unchecked + bug-state = "show diffs" (URL has start, body has diff).
+  // Phase 5: recovery — toggling the checkbox back on restores diffs. The
+  // extension's fix relies on one toggle producing a start= URL.
   // -------------------------------------------------------------------
   const toggleResp = await toggleAndAwait(page, buf);
-  console.log('[phase5] post-toggle (now unchecked) refetch → ' + fmt(toggleResp));
-  expect(await getHighlightChangesChecked(page)).toBe(false);
+  console.log('[phase5] post-toggle (now checked) refetch → ' + fmt(toggleResp));
+  expect(await getHighlightChangesChecked(page)).toBe(true);
+  expect(toggleResp.start, 'phase5: one toggle → URL has start=').toBeDefined();
   buf.clear();
   const idxE = await clickNextListitem(page);
   const respE = await waitForShowRevisionMatching(buf, () => true, 8000);
-  console.log('[phase5] XOR click idx=' + idxE + ' → ' + fmt(respE));
-  expect(
-    respE.start,
-    'phase5: XOR — unchecked + bug-state should produce start= URLs'
-  ).toBeDefined();
-  expect(respE.isDiff, 'phase5: XOR — start= response carries diff annotations').toBe(true);
-
-  // The polarity heals on its own only via another slow-diff event.
-  // We don't try to assert that here — the test's job is to prove the
-  // failure modes our extension's fix has to navigate. The session is
-  // left in an inverted-polarity state; subsequent tests in the worker
-  // will need to reload the doc if they care.
+  console.log('[phase5] recovered click idx=' + idxE + ' → ' + fmt(respE));
+  expect(respE.start, 'phase5: later clicks keep start=').toBeDefined();
+  expect(respE.isDiff, 'phase5: start= response is a diff').toBe(true);
 });

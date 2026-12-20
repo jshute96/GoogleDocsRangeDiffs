@@ -22,6 +22,7 @@ import {
 } from '../helpers-extension';
 import {
   createRecorder,
+  initCaptureRange,
   registerBeforeEachReset,
   registerContentChainSweep,
   expectRangeAndContents,
@@ -210,14 +211,7 @@ test('Diff full history from versions mode: switches to diffs and spans full ran
   await clickModeToggle(page, 'versions');
   expect(await getMode(page)).toBe('versions');
 
-  // The init-capture log we want is the one with concrete digits, not the
-  // "no start" placeholder one that fires when the previous session left
-  // Highlight changes off — that one carries `(mode=both)` too but the
-  // start/end placeholders don't parse.
-  const initLog = logs.all().find((l) => /orig request:\s*\d+\s*to\s*\d+\s*\(mode=both\)/.test(l));
-  const initM = initLog?.match(/orig request:\s*(\d+)\s*to\s*(\d+)/);
-  if (!initM) throw new Error('no init-capture orig request in logs');
-  const maxRev = Number(initM[2]);
+  const maxRev = initCaptureRange(logs.all()).end;
 
   await page.locator('.dr-full-history-btn').click();
   // Diff full history switches mode synchronously and fires a refetch — wait

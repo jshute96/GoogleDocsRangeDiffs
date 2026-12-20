@@ -68,9 +68,9 @@ One-line descriptions of every source file, grouped by directory.
 | `version-range-navigation.spec.ts` | Behavioral tests: dropdown switches, VH exit/reenter, Diff full history |
 | `version-range-expand-arrow.spec.ts` | Behavioral tests: expand/collapse arrow — range pinning, round-trip, divergent collapse |
 | `version-range-versions-mode.spec.ts` | Behavioral tests: Diffs|Versions toggle, per-row button visibility, single-version content |
-| `version-range-slow-diff.spec.ts` | Behavioral tests: extension survives Docs slow-diff polarity-flip via the polarity-fix path |
+| `version-range-slow-diff.spec.ts` | Behavioral tests: extension survives Docs' slow-diff fallback via the polarity-fix path |
 | `no-extension-smoke.spec.ts` | Baseline smoke test: opens a Google Doc with the extension disabled |
-| `no-extension-docs-version-fallback-bug.spec.ts` | Reproduction of Docs slow-diff version-fallback bug + Highlight-changes XOR polarity |
+| `no-extension-docs-version-fallback-bug.spec.ts` | Reproduction of Docs slow-diff version-fallback bug, its stickiness, and one-toggle recovery |
 
 ## Design Docs (`docs/`)
 

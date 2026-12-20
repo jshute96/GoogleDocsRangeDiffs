@@ -31,7 +31,7 @@ export async function armOneShotShowRevisionDelay(
   delayMs = 5000
 ): Promise<void> {
   await page.evaluate((ms) => {
-    interface ArmState { armed: boolean; delayMs: number }
+    interface ArmState { armed: boolean; delayMs: number; pending?: boolean }
     type W = Window & {
       __drArmDelayState?: ArmState;
       __drArmDelayInstalled?: boolean;
@@ -87,6 +87,9 @@ export async function armOneShotShowRevisionDelay(
     ): void {
       if (this.__drDelayThis) {
         const ms = w.__drArmDelayState?.delayMs ?? 5000;
+        const state = w.__drArmDelayState;
+        if (state) state.pending = true;
+        this.addEventListener('loadend', () => { if (state) state.pending = false; });
         setTimeout(() => origSend.call(this, body), ms);
         return;
       }
@@ -106,9 +109,13 @@ export async function armOneShotShowRevisionDelay(
         const consumed = consumeIfArmed();
         if (consumed) {
           console.log('[NetInject] arming fetch delay (' + consumed.delayMs + 'ms) for ' + urlStr.slice(0, 120));
+          const state = w.__drArmDelayState;
+          if (state) state.pending = true;
           return new Promise<Response>((resolve, reject) => {
             setTimeout(() => {
-              origFetch.call(window, input as RequestInfo, init).then(resolve, reject);
+              origFetch.call(window, input as RequestInfo, init)
+                .finally(() => { if (state) state.pending = false; })
+                .then(resolve, reject);
             }, consumed.delayMs);
           });
         }
@@ -116,4 +123,23 @@ export async function armOneShotShowRevisionDelay(
       return origFetch.call(window, input as RequestInfo, init);
     };
   }, delayMs);
+}
+
+/**
+ * Undo `armOneShotShowRevisionDelay` at the end of a test: disarm the delay if
+ * no request used it, and wait for a delayed request to finish. Docs doesn't
+ * cancel a delayed request when it falls back, so otherwise its late response
+ * lands in the next test's response buffer.
+ */
+export async function finishShowRevisionDelay(page: Page): Promise<void> {
+  type W = Window & { __drArmDelayState?: { armed: boolean; pending?: boolean } };
+  await page.evaluate(() => {
+    const state = (window as W).__drArmDelayState;
+    if (state) state.armed = false;
+  });
+  await page.waitForFunction(
+    () => !(window as W).__drArmDelayState?.pending,
+    null,
+    { timeout: 15_000 }
+  );
 }

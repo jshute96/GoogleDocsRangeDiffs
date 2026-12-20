@@ -313,6 +313,8 @@ diff view and the "Total: N edits" counter.
 
 Google Docs sometimes drops `start` from `showrevision` URLs on large docs — sticky, breaks revision navigation. The extension detects and works around it. See [`fix-google-docs-start-version-bug.md`](fix-google-docs-start-version-bug.md) for the bug description, workaround design, assumptions, test coverage, and interactive testing notes.
 
+Docs also omits `start` for the oldest version, and removes the "Highlight changes" checkbox while that version is selected. The toggle-based refetch is unavailable there. See "Oldest version" in the same doc.
+
 ### Auto-fired showrevision (no click)
 
 Docs fires `showrevision` on its own in three situations:

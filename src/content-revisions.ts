@@ -1026,6 +1026,46 @@
     new MutationObserver(() => {
       runPolarityFixIfFlagged();
     }).observe(document.body, { attributes: true, attributeFilter: ['data-dr-pending-polarity-fix'] });
+
+    // The interceptor sets drOldestAssumed when it fills in start=1 for a
+    // version it takes to be the oldest. Check that shortly afterwards.
+    let verifyOldestTimer: ReturnType<typeof setTimeout> | null = null;
+    new MutationObserver(() => {
+      if (verifyOldestTimer !== null) clearTimeout(verifyOldestTimer);
+      verifyOldestTimer = null;
+      if (!document.body.dataset.drOldestAssumed) return;
+      verifyOldestTimer = setTimeout(verifyOldestAssumption, 50);
+    }).observe(document.body, { attributes: true, attributeFilter: ['data-dr-oldest-assumed'] });
+  }
+
+  // Docs removes the Highlight-changes checkbox while the oldest version is
+  // selected. If the checkbox is still there, the selected version is only the
+  // last loaded row and start=1 was wrong. Put back the range from before that
+  // capture, then redo the capture with a polarity-fix toggle, which makes Docs
+  // send the real `start`.
+  function verifyOldestAssumption(): void {
+    const saved = document.body.dataset.drOldestAssumed;
+    if (!saved) return;
+    delete document.body.dataset.drOldestAssumed;
+    if (!findHighlightChangesCheckbox()) return;
+    // The user has already started another capture, which replaces this one.
+    if (document.body.dataset.drCaptureMode) return;
+    const selected = Array.from(
+      document.querySelectorAll('[aria-label="Versions"] [role="listitem"]')
+    ).find((it) => isSelected(it));
+    if (!selected) return;
+
+    const { mode, start, end } = JSON.parse(saved) as
+      { mode: string; start: string | null; end: string | null };
+    setDatasetOverrides(
+      start === null ? null : parseInt(start, 10),
+      end === null ? null : parseInt(end, 10)
+    );
+    document.querySelector('.dr-pending-capture')?.classList.remove('dr-pending-capture');
+    selected.classList.add('dr-pending-capture');
+    document.body.dataset.drCaptureMode = mode;
+    document.body.dataset.drPolarityFixTried = '1';
+    document.body.dataset.drPendingPolarityFix = '1';
   }
 
   // Polarity-fix handler — see the observer above. Runs as a microtask
